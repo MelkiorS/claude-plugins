@@ -7,11 +7,14 @@ Why the parts are built the way they are. Every fact below was checked against a
 
 A Claude Code session that runs low on context hands its work to a fresh session **with no action
 from the user**: it writes a handoff prompt, starts its successor, tells its peer sessions the new
-name, and the successor appears in a new IDE terminal tab. The old session stays open, read-only.
+name, and the successor appears in a new IDE terminal tab, as an ordinary session when an IDE window
+is open on the project (so it runs in Code Mode like the session it replaces), in the background
+otherwise. The old session stays open, read-only.
 
 Anti-goals: anything on the machine able to make the IDE run an arbitrary command; a handoff that
-cuts work mid-step without saying so; two successors for one session; a silent failure (if the
-tab can't open, the old session still prints `claude attach <name>`).
+cuts work mid-step without saying so; two successors for one session; a silent failure (with no IDE
+window to take it, the successor starts in the background and the old session prints
+`claude attach <name>`).
 
 ## Parts
 
@@ -20,12 +23,14 @@ Claude Code plugin (plugins/session-successor)
   hooks/hooks.json      UserPromptSubmit + PostToolUse → scripts/watch.sh
                         StopFailure (rate_limit) → scripts/limit-stop.sh
   scripts/watch.sh      measures context; below the threshold injects the handoff instruction, once
-  scripts/successor     `name`: the successor's name · `start`: claude --bg + the note for the IDE
+  scripts/successor     `name`: the successor's name · `start`: the launch note for the IDE, or
+                        claude --bg + the attach note when no window takes it
   scripts/limit-stop.sh a turn ended on a usage limit: reads the reset time, starts one waiter
   scripts/limit-resume  the waiter: after the reset, sends a background session one continue prompt
 
 JetBrains plugin (jetbrains/session-successor)
   InboxWatcher.kt       per project window: polls the inbox each second, opens the terminal tab
+  Notes.kt              what a note may carry, and the command a launch note gets
 
 Shared state: ~/.claude/session-successor/{inbox,prompts,warned,active,limits}/
 ```
@@ -72,9 +77,25 @@ record; auto names only ever appear as `ai-title` records, which change over tim
 → strip decoration (`✳ name` → `name`), then `name-2`, or `name-N+1` if it already ends in a number;
 no custom title → `<folder>[-<branch>]-1`. Names already in `claude agents` are skipped.
 
-**Starting the successor.** `claude --bg --effort <effort> -n <name> "<prompt>"` in the old
-session's folder. `--bg` refuses folders Claude hasn't been trusted in; the old session's folder
-already is. The successor reports `"effort":"max"` on every request.
+**Starting the successor.** An IDE window gets the first try, because Claude Code keeps Code Mode off
+in background sessions. Checked on 2.1.346 (2026-12-15): a new `claude --bg` session shows "Code Mode
+(experimental) isn't available: for now it doesn't work in new background jobs or in teammates'
+panes", while `claude --effort max -n <name>` in a terminal, with Code Mode on only in the user's
+settings, shows "Code Mode (experimental) is on"; a first message passed as `"$(cat <file>)"` reached
+that session byte for byte, and its turn called `REPL`. So `successor start` writes the whole first
+message to `prompts/<name>.start.md` and drops `inbox/<name>.launch` (`{"name","cwd","effort"}`,
+written to a temp file and renamed, after clearing any `<name>.claimed` marker an earlier start left).
+It checks every 0.2 s for 10 s whether the note is gone, then runs `rm` on it. A window claims the note
+by renaming it to `<name>.claimed`, and withdrawing is one unlink, so only one of the two can happen. A
+successful `rm` means no window took it. A `.claimed` marker means one did: `successor start` removes
+the marker and the old session ends with "Handed off to <name> (new terminal tab in your IDE)". A note
+that is simply gone was dropped by a window (stale, or unreadable to that version), so no tab is
+coming. In the first and last cases the successor starts as before 0.4.0, with
+`claude --bg --effort <effort> -n <name> "<first message>"` in the old session's folder and the
+`.json` attach note ("Handed off to <name> (claude attach <name>)"). `--bg` refuses folders Claude
+hasn't been trusted in; the old session's folder already is. The successor reports
+`"effort":"max"` on every request. The `.launch` extension keeps the 0.1.x IDE plugin, which reads
+only `*.json`, from acting on a note it can't start.
 
 **Editing in place.** A `--bg` session can't edit files in a git checkout until it enters a
 worktree (Claude Code's `worktree.bgIsolation` guard). The guard protects a checkout that an
@@ -82,30 +103,44 @@ interactive session is still working in; a successor takes over from a session t
 so the plugin passes `--settings '{"worktree":{"bgIsolation":"none"}}'` (option `worktree_guard`,
 default `off`). Per-session, not per-repo: other background sessions keep the guard, and no repo's
 `.claude/settings.json` is touched. Verified 2026-11-09: a `--bg` session without the flag got the
-refusal; one with it wrote its file.
+refusal; one with it wrote its file. A successor started in a tab is an ordinary session, which the
+guard doesn't cover.
 
 **A drop folder, not a network endpoint.** The IDE plugin takes orders from files in
 `~/.claude/session-successor/inbox/` (mode 700). An HTTP handler on the IDE's built-in server would
-be reachable by any local process and possibly by web pages. The note names a session
-(`[A-Za-z0-9._-]{1,64}`); the command `claude attach <name>` is fixed in the plugin.
+be reachable by any local process and possibly by web pages. A note names a session
+(`[A-Za-z0-9._-]{1,64}`) and, for a launch, an effort from a fixed list (`Notes.kt`). The commands are
+fixed in the plugin: `claude attach <name>`, and `claude --effort <effort> -n <name> "$(cat
+"$HOME/.claude/session-successor/prompts/<name>.start.md")"`. The first message never passes through
+the IDE: the user's shell reads it from the start file, so its `$`, backticks and quotes stay text. A
+process that can write the inbox can make a tab start a session with a prompt of its choosing, but
+only the user's own processes can write there, and they could run `claude` themselves.
 
 **Routing.** Every project window polls the inbox; only the window whose project root contains the
 note's `cwd` acts (path-component prefix, so `app` doesn't swallow `app-2`). It
-claims the note by deleting it before opening the tab, so it opens once. The tab opens at the
-project root.
+claims an attach note by deleting it and a launch note by renaming it, before opening the tab, so
+the tab opens once. An attach tab opens at the project root. A launch tab opens in the note's `cwd`,
+the old session's own folder, which may sit below the root (a subfolder, or a Claude Code worktree
+under `.claude/worktrees/`): a fresh session's folder decides its git checkout, its CLAUDE.md and its
+settings. The rules a launch note must pass are in `Notes.kt` (`decideLaunch`), unit-tested.
 
 **Stale notes.** A note can outlive its session: the IDE was closed, the session was stopped, the
 machine rebooted. The note carries the successor's `pid` (from `claude agents --json`); the IDE
 opens the tab only if that process is alive **and** started before the note was written, since a
 later start means a recycled pid. A background session's pid is a pre-started `claude bg-spare`
 process that it claims, so its start time can be well before the handoff, which is fine. Idle
-background sessions keep their process; stopping one ends it.
+background sessions keep their process; stopping one ends it. A launch note has no pid:
+`successor start` withdraws an unclaimed one after its wait, so one older than 60 s outlived a start
+that died, and every window deletes it without opening a tab. A `.claimed` marker that old outlived
+its start too, and goes the same way.
 
 **The terminal tab.** `TerminalToolWindowTabsManager.getInstance(project).createTabBuilder()
 .workingDirectory(root).tabName(name).requestFocus(false).createTab()`, then
-`tab.view.createSendTextBuilder().shouldExecute().send("claude attach $name")`: the user's normal
-shell prompt, then the command. These come from the terminal plugin's newer frontend module, hence
-`sinceBuild = 262` (2026.2).
+`tab.view.createSendTextBuilder().shouldExecute().send(command)`: the user's normal shell prompt,
+then the command. The builder can also start a process without a shell (`shellCommand`), but the
+IDE's own environment lacks what the user's shell sets up (on the author's machine, nvm's folder,
+where MCP servers live), so the command goes through the shell, as a user would type it. These come
+from the terminal plugin's newer frontend module, hence `sinceBuild = 262` (2026.2).
 
 ## Continuing after a usage limit
 
@@ -115,8 +150,8 @@ sessions.
 
 **The gap.** Since 2.1.234 an interactive session that stops at a claude.ai usage limit waits and
 continues by itself after the reset. Claude Code's docs list where that wait is never offered:
-"Background sessions and `-p` runs". Every successor is a background session, so a successor that
-stops at a limit stays stopped until someone types into it. In 45 days of the author's own
+"Background sessions and `-p` runs". A successor that starts in the background is a background
+session, so one that stops at a limit stays stopped until someone types into it. In 45 days of the author's own
 transcripts, interactive sessions still stopped at the reset continued by themselves 8 times out of
 9; background sessions 0 times out of 8, and five of those sat for 6 to 14 hours.
 
@@ -241,8 +276,11 @@ after a long sleep; a background session has nobody at its prompt, so this one d
 - *A supervisor polling `claude agents --json`*: it would also cover sessions whose hook never ran,
   at the price of a long-running service, which this plugin has avoided so far. It stays the fallback
   if hooks prove unreliable.
-- *Interactive successors*: they would die with their terminal tab, the opposite of why successors
-  run in the background.
+- *Interactive successors* (rejected until 0.4.0): they die with their terminal tab or the IDE, where
+  a background session survives both. 0.4.0 accepts that for successors an IDE window starts, because
+  Claude Code keeps Code Mode off in background sessions; `claude --resume` brings a closed one back,
+  and an interactive session gets Claude Code's own wait at a usage limit. Without an IDE window,
+  successors still start in the background.
 
 ## Dead ends
 

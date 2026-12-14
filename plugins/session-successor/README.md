@@ -8,37 +8,43 @@ over before that happens, with no action from you:
    the state (git, docs, progress, baseline numbers, the check command, the half-done step, anything
    waiting on the user); the next steps with their commands; what the session learned; and where to
    look, including the old transcript.
-2. It starts its **successor** in the background at **max effort**: `my-task` → `my-task-2` →
+2. It starts its **successor** at **max effort**: `my-task` → `my-task-2` →
    `my-task-3`. Sessions you never named become `<project>-<branch>-1`. The successor's first
    message is the handoff, between a fixed opening (who it is and why it's taking over) and a
    closing line (check git and the tests before editing).
 3. It tells every peer session it has talked to: "from now on message `my-task-2`".
 4. With the companion [**JetBrains plugin**](https://plugins.jetbrains.com/plugin/35944-session-successor)
-   (Session Successor on JetBrains Marketplace), the successor opens in a new terminal tab of the right
-   project window (`claude attach my-task-2`), as if you had pressed Ctrl+Shift+T yourself.
+   (Session Successor on JetBrains Marketplace), the successor starts in a new terminal tab of the right
+   project window as an ordinary session, as if you had opened the tab and started it yourself, so it
+   runs in [Code Mode](https://code.claude.com/docs/en/code-mode) if you use that. With no IDE window on
+   the project it starts in the background instead (`claude attach my-task-2`), where Claude Code keeps
+   Code Mode off.
 5. The old session stays open, read-only, for you to scroll back through.
 
-A successor runs in the background, and a background session that stops at a **usage limit** doesn't
-continue by itself the way an interactive one does. So the plugin sees to that too: just after the limit
-resets, the session gets a continue prompt and carries on. See [After a usage limit](#after-a-usage-limit).
+A background session that stops at a **usage limit** doesn't continue by itself the way an interactive
+one does, and a successor with no IDE window to start in is a background session. So the plugin sees to
+that too: just after the limit resets, the session gets a continue prompt and carries on. See
+[After a usage limit](#after-a-usage-limit).
 
 Two parts:
 
 | Part | What it does | Where in this repo |
 | --- | --- | --- |
 | Claude Code plugin | watches context, triggers the handoff, starts the successor | `plugins/session-successor` |
-| JetBrains plugin | opens the successor's terminal tab | `jetbrains/session-successor` |
+| JetBrains plugin | starts the successor in a terminal tab | `jetbrains/session-successor` |
 
-The Claude Code plugin works alone; without the JetBrains plugin you attach yourself with
-`claude attach <name>` (the old session prints the exact command).
+The Claude Code plugin works alone: without the JetBrains plugin every successor starts in the
+background, and you attach yourself with `claude attach <name>` (the old session prints the exact
+command).
 
 ## Install
 
 **Requirements:** Claude Code with background sessions (`claude --bg`, `claude attach`; tested
-with 2.1.318, and continuing after a usage limit with 2.1.328), `bash` and `git`; no `jq` needed.
-Tested on Linux; macOS should work but is untested.
+with 2.1.318, continuing after a usage limit with 2.1.328, and starting in a tab with 2.1.346),
+`bash` and `git`; no `jq` needed. Tested on Linux; macOS should work but is untested.
 JetBrains plugin: any JetBrains IDE **2026.2+** with the bundled Terminal plugin (WebStorm,
-IntelliJ IDEA, PyCharm, ...).
+IntelliJ IDEA, PyCharm, ...). Starting the successor in the tab needs version 0.2.0 or later of it;
+0.1.x attaches to a background successor instead.
 
 **Claude Code plugin** (this also adds the [marketplace](../../README.md) on first use):
 
@@ -55,7 +61,7 @@ Settings (via `/plugin` → session-successor → configure, or at install time 
 | `threshold` | 20 | hand off below this % of context left |
 | `effort` | max | effort level the successor starts with |
 | `context_window` | 1000000 | your model's context window in tokens |
-| `worktree_guard` | off | `off`: the successor edits the repo in place, like the session it replaces; `on`: keep Claude Code's guard (see below) |
+| `worktree_guard` | off | for a successor that starts in the background. `off`: it edits the repo in place, like the session it replaces; `on`: keep Claude Code's guard (see below) |
 | `limit_resume` | on | `on`: a background session that stops at a usage limit gets a continue prompt just after the reset; `off`: it stays stopped until you type |
 
 **JetBrains plugin**: in Settings → Plugins → **Marketplace**, search for **Session Successor** and
@@ -69,23 +75,35 @@ Updates then arrive like any other plugin's. No IDE restart needed.
   the statusline's `remaining_percentage`. It fires once per session, never in subagents.
 - **Names.** A name you set (`claude -n`, `/rename`) is kept and numbered; decoration like `✳ ` is
   stripped; names already in use are skipped.
-- **Starting the successor.** `claude --bg --effort max -n <name> "<handoff prompt>"`, in the same
-  folder as the old session (Claude refuses to start a background session in a folder it hasn't
-  been trusted in; the old session's folder already is).
+- **Starting the successor.** In the same folder as the old session, your IDE first: `successor start`
+  saves the successor's first message to `prompts/<name>.start.md` and drops a `<name>.launch` note in
+  `~/.claude/session-successor/inbox/`. The IDE window whose project contains that folder takes the
+  note and types `claude --effort max -n <name> "$(cat …/<name>.start.md)"` into a new terminal tab: an
+  ordinary session, like the one it replaces, so Code Mode works (Claude Code keeps it off in
+  background sessions). If no window takes the note within 10 seconds, `successor start` withdraws it
+  and runs `claude --bg --effort max -n <name> "<first message>"` instead (Claude refuses to start a
+  background session in a folder it hasn't been trusted in; the old session's folder already is).
 - **Editing in place.** Claude Code blocks file edits in a background session until it moves into
   a git worktree ("This background session hasn't isolated its changes yet. Call EnterWorktree
   first…"). That guard keeps a background job from editing the checkout under you, but a
-  successor *replaces* the old session instead of working beside it, so the plugin starts it with
-  `--settings '{"worktree":{"bgIsolation":"none"}}'`. Only successors get this; your own `--bg`
+  successor *replaces* the old session instead of working beside it, so the plugin starts a
+  background successor with `--settings '{"worktree":{"bgIsolation":"none"}}'`. Only successors get this; your own `--bg`
   sessions keep the guard. Set `worktree_guard=on` to keep it for successors too.
-- **Opening the tab.** `successor start` writes `{"name", "cwd", "pid"}` into
-  `~/.claude/session-successor/inbox/`. Every open IDE window watches that folder; the window whose
-  project contains `cwd` opens a terminal tab at its project root and runs `claude attach <name>`.
-  The note carries a name (checked against `[A-Za-z0-9._-]`), never a command, and only your user
-  can write to the folder: no network port, nothing another program or web page can reach.
+- **Opening the tab.** Every open IDE window watches `~/.claude/session-successor/inbox/`; the window
+  whose project contains the note's `cwd` opens a terminal tab. For a `.launch` note the tab opens in
+  the old session's own folder, which can sit below the project root (a subfolder, or a worktree under
+  `.claude/worktrees/`), and starts the successor there; the window claims the note by renaming it, so
+  `successor start` knows a tab is coming. For a successor that started in the background,
+  `successor start` writes `{"name", "cwd", "pid"}` as `<name>.json`, and the tab opens at the project
+  root and runs `claude attach <name>`. A note carries a name (checked against `[A-Za-z0-9._-]`) and an effort from
+  the fixed list, never a command; the first message reaches the session through your shell reading
+  the start file. Only your user can write to the folder: no network port, nothing another program or
+  web page can reach.
 - **Stale notes.** A note waits if no matching project window is open, and is discarded instead of
   opening a dead tab once its session is gone (stopped, or the machine rebooted): the IDE checks
-  that the `pid` is alive and started before the note was written.
+  that the `pid` is alive and started before the note was written. A `.launch` note older than a
+  minute is discarded too: `successor start` withdraws its own after 10 seconds, so an older one
+  outlived a start that died.
 
 State lives in `~/.claude/session-successor/` (`active/`, `prompts/`, `inbox/`, `warned/`, `limits/`).
 
@@ -98,7 +116,8 @@ the reasons behind each choice: [docs/design.md](docs/design.md).
 
 Since 2.1.234 Claude Code waits at a usage limit and continues by itself after the reset, but only in
 interactive sessions: its docs say the wait is never offered in "Background sessions and `-p` runs".
-Every successor is a background session, so without help it sits at the limit until you type into it.
+A successor that starts in the background is a background session, so without help it sits at the
+limit until you type into it.
 
 With `limit_resume` on (the default):
 
@@ -144,6 +163,7 @@ plus a `Bash(...)` rule for the `scripts/successor` path shown in the permission
 cd jetbrains/session-successor
 ./gradlew buildPlugin                                   # downloads WebStorm 2026.2.3 to compile against
 ./gradlew buildPlugin -PlocalIde=/path/to/your/ide      # or compile against an installed IDE
+./gradlew test                                          # the rules a note must pass (Notes.kt)
 ```
 
 The zip lands in `build/distributions/`.
@@ -156,3 +176,7 @@ The zip lands in `build/distributions/`.
 - Continuing after a usage limit needs a claude.ai subscription login (only those stops record when
   the limit resets).
 - Bash only: no native Windows support.
+- A successor that starts in the background runs without Code Mode: Claude Code keeps it off in new
+  background jobs ("for now", as of 2.1.346).
+- A successor started in a tab ends with its tab or the IDE, like any session you start there
+  (`claude --resume` brings it back); one that starts in the background survives both.

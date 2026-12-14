@@ -2,8 +2,9 @@
 # successor name  <transcript_path> <cwd>  -> prints the successor's name
 # successor title <transcript_path>        -> prints the name the user gave the session (empty if none)
 # successor start --name N [--from OLD] --cwd DIR --prompt FILE
-#                                          -> starts the successor in the background with the handoff
-#                                             in FILE and leaves a note for the JetBrains plugin
+#                                          -> offers the successor (the handoff in FILE) to an IDE
+#                                             window, else starts it in the background; prints the
+#                                             line the old session ends with
 set -euo pipefail
 STATE="$HOME/.claude/session-successor"
 INBOX="$STATE/inbox"
@@ -70,13 +71,8 @@ cmd_start() {
   [ -z "$from" ] || [[ $from =~ $SAFE_NAME ]] || { echo "bad name: $from" >&2; exit 2; }
   [ -d "$cwd" ] || { echo "no such dir: $cwd" >&2; exit 2; }
   [ -s "$prompt" ] || { echo "empty or missing prompt file: $prompt" >&2; exit 2; }
-
-  # Claude Code blocks file edits in a background session until it moves into a git worktree. A
-  # successor replaces its predecessor rather than working beside it, so by default it edits the
-  # checkout in place, like the old session did. worktree_guard=on keeps Claude's guard.
-  local settings=()
-  [ "${CLAUDE_PLUGIN_OPTION_WORKTREE_GUARD:-off}" == "on" ] \
-    || settings=(--settings '{"worktree":{"bgIsolation":"none"}}')
+  local effort=${CLAUDE_PLUGIN_OPTION_EFFORT:-max}
+  [[ $effort =~ ^(low|medium|high|xhigh|max)$ ]] || { echo "bad effort: $effort" >&2; exit 2; }
 
   # FILE only says how to continue the task. Fixed text around it says who the successor is, why it's
   # taking over and to check the repo first, so the first message makes sense even when the old
@@ -88,7 +84,44 @@ $(cat "$prompt")
 
 Before editing, run \`git status\` and the check command. If the repo differs from this note, trust the repo."
 
-  (cd "$cwd" && claude --bg ${settings[@]+"${settings[@]}"} --effort "${CLAUDE_PLUGIN_OPTION_EFFORT:-max}" -n "$name" "$first") >&2
+  mkdir -p "$INBOX" "$STATE/prompts" && chmod 700 "$STATE" "$INBOX"
+
+  # An IDE window gets the first try. Claude Code keeps Code Mode off in background sessions, so a
+  # successor that the JetBrains plugin starts in a terminal tab, as an ordinary session, runs the way
+  # the old session did. The window whose project holds $cwd claims the note by deleting it, then types
+  # a fixed command that reads the first message from the start file. The note carries a name and an
+  # effort, never a command.
+  printf '%s\n' "$first" > "$STATE/prompts/$name.start.md"
+  local note="$INBOX/$name.launch" claimed="$INBOX/$name.claimed" i
+  rm -f -- "$claimed" # a marker left by an earlier start under this name must not read as a claim
+  printf '{"name":"%s","cwd":"%s","effort":"%s"}\n' "$name" "$(json_escape "$cwd")" "$effort" > "$INBOX/.$name.launch.tmp"
+  mv "$INBOX/.$name.launch.tmp" "$note"
+  for ((i = 0; i < ${SUCCESSOR_IDE_WAIT:-10} * 5; i++)); do
+    [ -e "$note" ] || break
+    sleep 0.2
+  done
+  # A window claims the note by renaming it to .claimed, and withdrawing it is one unlink, so only one
+  # of the two can happen. A note that is simply gone was dropped by a window (stale, or unreadable to
+  # it): no tab is coming, so the successor starts in the background.
+  if rm -- "$note" 2>/dev/null; then
+    : # no window took it
+  elif [ -e "$claimed" ]; then
+    rm -f -- "$claimed"
+    echo "Handed off to $name (new terminal tab in your IDE)"
+    return 0
+  elif [ -e "$note" ]; then
+    echo "can't withdraw $note" >&2
+    exit 1
+  fi
+
+  # No IDE window started it, so the successor starts in the background. Claude Code blocks file edits in
+  # a background session until it moves into a git worktree. A successor replaces its predecessor
+  # rather than working beside it, so by default it edits the checkout in place, like the old session
+  # did. worktree_guard=on keeps Claude's guard.
+  local settings=()
+  [ "${CLAUDE_PLUGIN_OPTION_WORKTREE_GUARD:-off}" == "on" ] \
+    || settings=(--settings '{"worktree":{"bgIsolation":"none"}}')
+  (cd "$cwd" && claude --bg ${settings[@]+"${settings[@]}"} --effort "$effort" -n "$name" "$first") >&2
 
   # The successor's pid lets the IDE skip a note whose session has gone (a reboot, a stopped session).
   local pid="" _
@@ -98,10 +131,9 @@ Before editing, run \`git status\` and the check command. If the repo differs fr
     sleep 0.5
   done
 
-  mkdir -p "$INBOX" && chmod 700 "$STATE" "$INBOX"
   printf '{"name":"%s","cwd":"%s"%s}\n' "$name" "$(json_escape "$cwd")" "${pid:+,\"pid\":$pid}" > "$INBOX/.$name.tmp"
   mv "$INBOX/.$name.tmp" "$INBOX/$name.json"
-  echo "$name"
+  echo "Handed off to $name (claude attach $name)"
 }
 
 case ${1:-} in

@@ -1,7 +1,7 @@
 {
   "name": "session-successor",
-  "version": "0.3.1",
-  "description": "When a session runs low on context it stops at a logical point, writes a handoff, starts its successor (name-2, name-3, ...) at max effort and tells its peer sessions the new name. With the companion JetBrains plugin, Session Successor on JetBrains Marketplace (https://plugins.jetbrains.com/plugin/35944-session-successor), the successor opens in a new terminal tab. A background session that stops at a usage limit is sent a continue prompt once the limit resets.",
+  "version": "0.4.0",
+  "description": "When a session runs low on context it stops at a logical point, writes a handoff, starts its successor (name-2, name-3, ...) at max effort and tells its peer sessions the new name. With the companion JetBrains plugin, Session Successor on JetBrains Marketplace (https://plugins.jetbrains.com/plugin/35944-session-successor), the successor starts in a new terminal tab as an ordinary session, so it runs in Code Mode like the session it replaces; without it, the successor starts in the background. A background session that stops at a usage limit is sent a continue prompt once the limit resets.",
   "author": {
     "name": "Andy V"
   },
@@ -38,7 +38,7 @@
     "worktree_guard": {
       "type": "string",
       "title": "Worktree guard for successors",
-      "description": "off: the successor edits the repo in place, like the session it replaces. on: keep Claude Code's guard, which blocks edits in a background session until it moves into a git worktree.",
+      "description": "For a successor that starts in the background. off: it edits the repo in place, like the session it replaces. on: keep Claude Code's guard, which blocks edits in a background session until it moves into a git worktree.",
       "default": "off",
       "options": [
         "off",

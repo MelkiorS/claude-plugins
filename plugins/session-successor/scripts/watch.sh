@@ -83,7 +83,7 @@ ${template}
 
 3. Run: "${SCRIPTS}/successor" start --name ${new} --from "${old}" --cwd "${cwd}" --prompt "${prompt}"
 4. For every peer session you have exchanged messages with, use SendMessage: "I'm handing off — from now on message ${new}."
-5. End with one line: "Handed off to ${new} (claude attach ${new})". Then do no further work in this session.
+5. End with the last line that step 3 printed ("Handed off to ${new} …"). Then do no further work in this session.
 EOF
 
 printf '{"hookSpecificOutput":{"hookEventName":"%s","additionalContext":"%s"}}\n' \
