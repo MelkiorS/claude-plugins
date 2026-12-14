@@ -20,7 +20,6 @@ import kotlin.io.path.listDirectoryEntries
 
 private val LOG = logger<InboxWatcher>()
 private val INBOX: Path = Path.of(System.getProperty("user.home"), ".claude", "session-successor", "inbox")
-private val SAFE_NAME = Regex("^[A-Za-z0-9._-]{1,64}$")
 private const val POLL_MS = 1_000L
 private const val TERMINAL_TOOL_WINDOW_ID = "Terminal"
 
@@ -36,7 +35,8 @@ class InboxWatcher : ProjectActivity {
 
     private suspend fun scan(project: Project, base: Path) {
         if (!Files.isDirectory(INBOX)) return
-        for (file in INBOX.listDirectoryEntries().filter { it.extension == "json" }) {
+        val entries = INBOX.listDirectoryEntries()
+        for (file in entries.filter { it.extension == "json" }) {
             val text = Files.readString(file)
             val name = jsonField(text, "name")
             val cwd = jsonField(text, "cwd")
@@ -60,20 +60,44 @@ class InboxWatcher : ProjectActivity {
             } catch (_: NoSuchFileException) {
                 continue
             }
-            withContext(Dispatchers.EDT) { openTab(project, base, name) }
+            withContext(Dispatchers.EDT) { openTab(project, base, name, "claude attach $name") }
+        }
+        // A successor to start in the tab, as an ordinary session: Claude Code keeps Code Mode off in
+        // background sessions. A window claims the note by renaming it to .claimed, which tells
+        // successor start a tab is coming; an unclaimed note is withdrawn after about 10 s and the
+        // successor starts in the background instead.
+        for (file in entries.filter { it.extension == "launch" }) {
+            // Gone already: another window claimed it, or successor start withdrew it.
+            val text = try { Files.readString(file) } catch (_: NoSuchFileException) { continue }
+            val writtenAt = try { Files.getLastModifiedTime(file).toInstant() } catch (_: NoSuchFileException) { continue }
+            when (val decision = decideLaunch(text, writtenAt, Instant.now(), base)) {
+                LaunchDecision.Leave -> continue
+                LaunchDecision.Discard -> {
+                    LOG.info("discarding launch note $file")
+                    Files.deleteIfExists(file)
+                }
+                is LaunchDecision.Start -> if (claimLaunch(file)) {
+                    withContext(Dispatchers.EDT) { openTab(project, decision.dir, decision.name, decision.command) }
+                }
+            }
+        }
+        // successor start removes the marker as soon as it sees it; an old one outlived a start that died.
+        for (file in entries.filter { it.extension == "claimed" }) {
+            val writtenAt = try { Files.getLastModifiedTime(file).toInstant() } catch (_: NoSuchFileException) { continue }
+            if (isStaleLaunch(writtenAt, Instant.now())) Files.deleteIfExists(file)
         }
     }
 
-    private fun openTab(project: Project, base: Path, name: String) {
+    private fun openTab(project: Project, dir: Path, name: String, command: String) {
         ToolWindowManager.getInstance(project).getToolWindow(TERMINAL_TOOL_WINDOW_ID)?.show()
         val tab = TerminalToolWindowTabsManager.getInstance(project)
             .createTabBuilder()
-            .workingDirectory(base.toString())
+            .workingDirectory(dir.toString())
             .tabName(name)
             .requestFocus(false)
             .createTab()
-        tab.view.createSendTextBuilder().shouldExecute().send("claude attach $name")
-        LOG.info("opened tab $name in $base")
+        tab.view.createSendTextBuilder().shouldExecute().send(command)
+        LOG.info("opened tab $name in $dir")
     }
 }
 
@@ -85,10 +109,3 @@ private fun successorRunning(pid: Long, noteWrittenAt: Instant): Boolean {
     val started = process.info().startInstant().orElse(null) ?: return true
     return !started.isAfter(noteWrittenAt)
 }
-
-// Minimal parsing of the flat note `successor start` writes: {"name": "...", "cwd": "...", "pid": 123}.
-private fun jsonField(json: String, key: String): String? =
-    Regex("\"$key\"\\s*:\\s*\"([^\"]*)\"").find(json)?.groupValues?.get(1)
-
-private fun jsonNumber(json: String, key: String): Long? =
-    Regex("\"$key\"\\s*:\\s*(\\d+)").find(json)?.groupValues?.get(1)?.toLongOrNull()

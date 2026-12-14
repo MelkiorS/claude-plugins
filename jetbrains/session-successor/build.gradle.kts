@@ -6,7 +6,7 @@ plugins {
 }
 
 group = "dev.andy.sessionsuccessor"
-version = "0.1.1"
+version = "0.2.0"
 
 repositories {
     mavenCentral()
@@ -22,6 +22,14 @@ dependencies {
         if (localIde != null) local(localIde) else webstorm("2026.2.3")
         bundledPlugin("org.jetbrains.plugins.terminal")
     }
+    // Plain unit tests for the note rules (Notes.kt); they don't start the IDE.
+    testImplementation(platform("org.junit:junit-bom:5.13.4"))
+    testImplementation(kotlin("test"))
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+tasks.test {
+    useJUnitPlatform()
 }
 
 intellijPlatform {
