@@ -7,16 +7,18 @@
 -->
 <plugins>
   <plugin id="session-successor"
-          url="https://raw.githubusercontent.com/MelkiorS/claude-plugins/main/jetbrains/dist/session-successor-jetbrains-0.1.1.zip"
-          version="0.1.1">
+          url="https://raw.githubusercontent.com/MelkiorS/claude-plugins/main/jetbrains/dist/session-successor-jetbrains-0.2.0.zip"
+          version="0.2.0">
     <idea-version since-build="262"/>
     <name>Session Successor</name>
     <description><![CDATA[
         <p>Companion to the <b>session-successor</b> Claude Code plugin. When a Claude Code session
         hands off to its successor, this plugin opens a new terminal tab in the matching project
-        window and runs <code>claude attach &lt;successor&gt;</code> in it, with no action from you.
-        It watches <code>~/.claude/session-successor/inbox</code>; a note carries only a session
-        name, never a command.</p>
+        window and starts the successor there as an ordinary Claude Code session, so it runs in Code
+        Mode like the session it replaces, with no action from you. A successor that already runs in
+        the background is attached with <code>claude attach &lt;successor&gt;</code>. It watches
+        <code>~/.claude/session-successor/inbox</code>; a note carries only a session name and an
+        effort level, never a command.</p>
         <p><b>Requires</b> the Claude Code CLI with the
         <a href="https://github.com/MelkiorS/claude-plugins/tree/main/plugins/session-successor">session-successor</a>
         plugin. One command adds its marketplace and installs it:<br/>
