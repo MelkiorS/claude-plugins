@@ -7,14 +7,13 @@ Why the parts are built the way they are. Every fact below was checked against a
 
 A Claude Code session that runs low on context hands its work to a fresh session **with no action
 from the user**: it writes a handoff prompt, starts its successor, tells its peer sessions the new
-name, and the successor appears in a new IDE terminal tab, as an ordinary session when an IDE window
-is open on the project (so it runs in Code Mode like the session it replaces), in the background
-otherwise. The old session stays open, read-only.
+name, and the successor appears in a new terminal tab as an ordinary session (so it runs in Code Mode
+like the session it replaces): next to the old session when that runs in Konsole, else in an IDE window
+open on the project. With neither it starts in the background. The old session stays open, read-only.
 
 Anti-goals: anything on the machine able to make the IDE run an arbitrary command; a handoff that
-cuts work mid-step without saying so; two successors for one session; a silent failure (with no IDE
-window to take it, the successor starts in the background and the old session prints
-`claude attach <name>`).
+cuts work mid-step without saying so; two successors for one session; a silent failure (with no tab
+to take it, the successor starts in the background and the old session prints `claude attach <name>`).
 
 ## Parts
 
@@ -23,8 +22,8 @@ Claude Code plugin (plugins/session-successor)
   hooks/hooks.json      UserPromptSubmit + PostToolUse → scripts/watch.sh
                         StopFailure (rate_limit) → scripts/limit-stop.sh
   scripts/watch.sh      measures context; below the threshold injects the handoff instruction, once
-  scripts/successor     `name`: the successor's name · `start`: the launch note for the IDE, or
-                        claude --bg + the attach note when no window takes it
+  scripts/successor     `name`: the successor's name · `start`: a new tab in Konsole, or the launch
+                        note for the IDE, or claude --bg + the attach note when no tab takes it
   scripts/limit-stop.sh a turn ended on a usage limit: reads the reset time, starts one waiter
   scripts/limit-resume  the waiter: after the reset, sends a background session one continue prompt
 
@@ -77,8 +76,9 @@ record; auto names only ever appear as `ai-title` records, which change over tim
 → strip decoration (`✳ name` → `name`), then `name-2`, or `name-N+1` if it already ends in a number;
 no custom title → `<folder>[-<branch>]-1`. Names already in `claude agents` are skipped.
 
-**Starting the successor.** An IDE window gets the first try, because Claude Code keeps Code Mode off
-in background sessions. Checked on 2.1.346 (2026-12-15): a new `claude --bg` session shows "Code Mode
+**Starting the successor.** A terminal tab gets the first try, in Konsole for a session that runs there
+(see "A tab in Konsole") and otherwise in an IDE window, because Claude Code keeps Code Mode off in
+background sessions. Checked on 2.1.346 (2026-12-15): a new `claude --bg` session shows "Code Mode
 (experimental) isn't available: for now it doesn't work in new background jobs or in teammates'
 panes", while `claude --effort max -n <name>` in a terminal, with Code Mode on only in the user's
 settings, shows "Code Mode (experimental) is on"; a first message passed as `"$(cat <file>)"` reached
@@ -134,7 +134,33 @@ background sessions keep their process; stopping one ends it. A launch note has 
 that died, and every window deletes it without opening a tab. A `.claimed` marker that old outlived
 its start too, and goes the same way.
 
-**The terminal tab.** `TerminalToolWindowTabsManager.getInstance(project).createTabBuilder()
+**A tab in Konsole.** Added in 0.5.0 and checked against Konsole 25.12.3. A session that runs in Konsole
+gets its successor in a new tab of the same window, even with an IDE window open on the project: the
+work stays where it was. `successor start` writes a tab layout to `inbox/<name>.konsole` and has Konsole
+load it (`org.kde.konsole.Window.loadLayout` over D-Bus): one shell in the old session's folder with a
+command typed into it, which is how the IDE plugin starts a successor too. The layout is also the note
+to claim: its command is `mv <name>.konsole <name>.claimed && claude --effort <effort> -n <name> "$(cat
+…)"`, and `successor start` waits for the claim and withdraws the note exactly as it does for a launch
+note. So a tab that gets there after the wait starts nothing, and a tab that did start counts even when
+Konsole's answer was lost. Layouts carry a folder and a command since Konsole 25.08; an older one would
+open an empty tab, so it isn't asked (`KONSOLE_VERSION`). The IDE plugin acts only on `.json`, `.launch`
+and `.claimed` files, so it leaves this note alone.
+
+- *Does the session run there?* Konsole's variables alone don't say so: an IDE or tmux started from
+  Konsole hands them on to its own terminals. So the tab they name (`KONSOLE_DBUS_SESSION`) must have
+  the session's own terminal: `ps` on the tab's `processId` against `ps` on the session. The shell Claude
+  Code runs commands in has no terminal, so its parents are asked in turn, up to the `claude` process.
+- *Which window?* The one whose `sessionList` holds the tab. `KONSOLE_DBUS_WINDOW` can't be used:
+  Konsole doesn't set it in a tab opened from a layout, so a successor started this way lacks it, and
+  its own handoff would miss Konsole; and in a tab moved to another window it names the old one. Both
+  were seen live.
+- *Which tab is in front?* Konsole brings the new one to the front. When one of its windows is active
+  and another tab than the old session's is in front, the user may be typing there, so that tab is put
+  back at once. With no Konsole window active the new tab stays, so after a night of handoffs the newest
+  session is the one in view. `currentSession` can't decide that alone: it follows the keyboard focus, so
+  it is out of date until a window is active again.
+
+**The IDE's terminal tab.** `TerminalToolWindowTabsManager.getInstance(project).createTabBuilder()
 .workingDirectory(root).tabName(name).requestFocus(false).createTab()`, then
 `tab.view.createSendTextBuilder().shouldExecute().send(command)`: the user's normal shell prompt,
 then the command. The builder can also start a process without a shell (`shellCommand`), but the
@@ -288,6 +314,11 @@ after a long sleep; a background session has nobody at its prompt, so this one d
   not a TTY (`tty` → "not a tty"), and typing in those tabs never reaches the command.
 - Synthesising Ctrl+Shift+T: blocked on Wayland without `ydotool`/uinput, and it would type into
   whatever window has focus.
+- Konsole's `runCommand` and `sendText` (D-Bus): refused with "Security sensitive DBus API is disabled in
+  the settings" unless the user turns them on. `konsole --new-tab` opens a separate window unless "Run all
+  Konsole windows in a single process" is on. The same command line sent to the running Konsole
+  (`org.kde.KDBusService.CommandLine`) does open a tab, but in that process's last window, which need not
+  be the session's.
 - Restarting a session with a prompt after `claude stop <session-id>`: `claude stop` wants the short
   id or the name. Given the full session id it answers "No session matching" and the session keeps
   running, so `claude --bg --resume <session-id> "<prompt>"` then makes a copy with a new id, as its
@@ -304,6 +335,13 @@ after a long sleep; a background session has nobody at its prompt, so this one d
   `claude --bg -n test --plugin-dir <copy> "<a prompt that runs one tool>"`.
 - From the repo root, `claude plugin validate .` and `claude plugin validate plugins/session-successor`
   check the manifests.
+- `bash plugins/session-successor/tests/test-successor.sh` (about 10 s) runs `successor start` against a
+  stand-in `claude`, Konsole and IDE. The Konsole cases give the session a pseudo-terminal (`script`) and
+  the shell its command runs in none, as Claude Code does.
+- A real Konsole without a visible window, on a bus of its own: `QT_QPA_PLATFORM=offscreen
+  dbus-run-session -- konsole -e <script>`, with `HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and
+  `XDG_STATE_HOME` in a temporary folder and a stand-in `claude` first on the `PATH` of its `.bashrc`. That
+  run, not the stand-in, showed that a tab opened from a layout has no `KONSOLE_DBUS_WINDOW`.
 - `bash plugins/session-successor/tests/test-limit-resume.sh` (about 40 s) runs `limit-stop.sh` and
   `limit-resume` against a fake `claude` and sample transcripts, each alone and the hook into the
   waiter, plus the successor name `watch.sh` notes for the waiter and the `asyncRewake` declaration in
