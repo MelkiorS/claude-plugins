@@ -1,6 +1,6 @@
 {
   "name": "session-successor",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "When a session runs low on context it stops at a logical point, writes a handoff, starts its successor (name-2, name-3, ...) at max effort and tells its peer sessions the new name. The successor starts in a new terminal tab as an ordinary session, so it runs in Code Mode like the session it replaces: in Konsole (25.08 or later) next to the old session, elsewhere in your IDE with the companion JetBrains plugin, Session Successor on JetBrains Marketplace (https://plugins.jetbrains.com/plugin/35944-session-successor). With neither, it starts in the background. A background session that stops at a usage limit is sent a continue prompt once the limit resets.",
   "author": {
     "name": "Andy V"

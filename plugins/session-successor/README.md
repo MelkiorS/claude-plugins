@@ -94,7 +94,8 @@ Updates then arrive like any other plugin's. No IDE restart needed.
   background successor with `--settings '{"worktree":{"bgIsolation":"none"}}'`. Only successors get this; your own `--bg`
   sessions keep the guard. Set `worktree_guard=on` to keep it for successors too.
 - **Opening the tab in Konsole.** Konsole loads a tab layout over D-Bus (`<name>.konsole` in the inbox):
-  a shell in the old session's folder with that one command typed into it. The new tab comes to the
+  a shell in the old session's folder with that one command typed into it. The tab is named after the
+  successor. It comes to the
   front, unless you're in another Konsole tab at that moment. Only a session that runs directly in a
   Konsole tab gets one: not one inside `tmux`, and not a background session you attached to.
 - **Opening the tab in an IDE.** Every open IDE window watches `~/.claude/session-successor/inbox/`; the window

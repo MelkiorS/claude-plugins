@@ -132,11 +132,12 @@ claimed() { # $1 = note, $2 = seconds
 
 # Starts the successor in a new tab of a Konsole window, as an ordinary session. The note is a tab layout, which
 # Konsole loads: a shell in the old session's folder with a command typed into it. The command claims the note
-# before it starts claude, so a tab that gets there too late starts nothing.
+# before it starts claude, so a tab that gets there too late starts nothing. In between it names the tab after the
+# successor (Konsole's escape code 30), where Konsole would show the folder and the program.
 konsole_tab() { # $1 = window, $2 = name, $3 = effort, $4 = folder, $5 = seconds to wait
   # shellcheck disable=SC2016 # the tab's shell fills in $HOME
   local note="$INBOX/$2.konsole" state='$HOME/.claude/session-successor' wait=$5 command
-  command="mv \"$state/inbox/$2.konsole\" \"$state/inbox/$2.claimed\" && claude --effort $3 -n $2 \"\$(cat \"$state/prompts/$2.start.md\")\""
+  command="mv \"$state/inbox/$2.konsole\" \"$state/inbox/$2.claimed\" && printf '\\033]30;%s\\007' $2 && claude --effort $3 -n $2 \"\$(cat \"$state/prompts/$2.start.md\")\""
   printf '{"Orientation":"Vertical","Widgets":[{"SessionRestoreId":0,"WorkingDirectory":"%s","Command":"%s"}]}\n' \
     "$(json_escape "$4")" "$(json_escape "$command")" > "$note"
   # Konsole brings the new tab to the front. A user who is typing in another tab right now keeps that one there.

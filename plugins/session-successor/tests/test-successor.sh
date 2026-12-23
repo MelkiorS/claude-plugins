@@ -127,6 +127,7 @@ check "K1 a session in Konsole gets its successor in a new tab of the window it 
 check "K1 the tab starts an ordinary session at max effort in the old session's folder" \
   'tab_started && grep -qF -- "--effort max -n app-2 You are app-2." "$c/log" && [ "$(cat "$c/tab/folder")" = "$R" ]'
 check "K1 the first message arrives byte for byte, shell characters included" 'cmp -s <(first_message) "$c/tab/message"'
+check "K1 the new tab carries the successor's name" '[ "$(cat "$c/tab/out")" = $'"'"'\e]30;app-2\a'"'"' ]'
 check "K1 nothing starts in the background, an open IDE window isn't asked and the inbox is left empty" \
   '! grep -q -- "--bg" "$c/log" && [ ! -e "$c/claimed" ] && [ -z "$(ls -A "$I")" ]'
 check "K1 the new tab stays in front, where the old session's tab was" '! grep -q setCurrentSession "$c/tab/bus"'

@@ -154,6 +154,10 @@ and `.claimed` files, so it leaves this note alone.
   Konsole doesn't set it in a tab opened from a layout, so a successor started this way lacks it, and
   its own handoff would miss Konsole; and in a tab moved to another window it names the old one. Both
   were seen live.
+- *What is the tab called?* The successor's name, as in the IDE. Konsole's default is `folder : program`, the
+  same for every session in a project. Between the claim and `claude` the command prints Konsole's escape code
+  30 (`\033]30;<name>\007`), which sets the tab's title format; the window title Claude Code sets later leaves
+  it alone. Added in 0.5.1. A later `/rename` doesn't change it.
 - *Which tab is in front?* Konsole brings the new one to the front. When one of its windows is active
   and another tab than the old session's is in front, the user may be typing there, so that tab is put
   back at once. With no Konsole window active the new tab stays, so after a night of handoffs the newest
